@@ -1,3 +1,7 @@
+import * as fs from 'fs';
+import * as http from 'http';
+import { AddressInfo } from 'net';
+import * as os from 'os';
 import * as path from 'path';
 import { DepGraph } from '@snyk/dep-graph';
 import { fixtureDir } from '../common';
@@ -95,6 +99,115 @@ describe('includeComponentMetadata', () => {
     expect(url).not.toContain(dummyUser);
     expect(url).not.toContain(dummyPass);
     expect(url).not.toContain('@');
+  });
+
+  // MyGet puts a feed's API key in the path: /F/<feed>/auth/<key>/. A local
+  // HTTP repository serves one artifact under that shape and one under a plain
+  // path with an "auth" group, so the real resource-read listener sees both.
+  describe('MyGet pre-authenticated feeds', () => {
+    // Built at runtime so secret scanners don't flag a fixture.
+    const apiKey = ['00000000', '0000', '0000', '0000', '000000000000'].join(
+      '-',
+    );
+    const mygetPrefix = `/F/feed/auth/${apiKey}/maven`;
+    const plainPrefix = '/plain';
+    const pom = (group: string, artifact: string) =>
+      '<project><modelVersion>4.0.0</modelVersion>' +
+      `<groupId>${group}</groupId><artifactId>${artifact}</artifactId>` +
+      '<version>1.0</version></project>';
+    const files: Record<string, string> = {
+      [`${mygetPrefix}/com/example/leaky/1.0/leaky-1.0.pom`]: pom(
+        'com.example',
+        'leaky',
+      ),
+      [`${mygetPrefix}/com/example/leaky/1.0/leaky-1.0.jar`]: 'leaky-jar',
+      [`${plainPrefix}/auth/auth/1.0/auth-1.0.pom`]: pom('auth', 'auth'),
+      [`${plainPrefix}/auth/auth/1.0/auth-1.0.jar`]: 'auth-jar',
+    };
+
+    let server: http.Server;
+    let baseUrl: string;
+    const projectDirs: string[] = [];
+
+    beforeAll(async () => {
+      server = http.createServer((req, res) => {
+        const body = files[req.url || ''];
+        res.statusCode = body === undefined ? 404 : 200;
+        res.end(req.method === 'HEAD' ? undefined : body);
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server.close(resolve));
+      for (const dir of projectDirs) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    // allowInsecureProtocol is required from Gradle 7 and absent before 6.
+    const repo = (url: string, extra = '') =>
+      `maven { url = '${url}'; ${extra} if (it.hasProperty('allowInsecureProtocol')) { allowInsecureProtocol = true } }`;
+
+    test.each([
+      ['the MyGet feed alone', () => [repo(baseUrl + mygetPrefix)]],
+      [
+        // Probes for the leaky jar and 404s, as Maven Central does by default
+        // on Gradle 4 and 5. Its read must not become the only candidate.
+        'a repo that probes and 404s first',
+        () => [
+          repo(
+            `${baseUrl}/empty`,
+            'metadataSources { mavenPom(); artifact() };',
+          ),
+          repo(baseUrl + mygetPrefix),
+        ],
+      ],
+    ])(
+      'omits distribution:url for a feed key, keeps it for a package named auth, with %s',
+      async (_, repos) => {
+        const projectDir = fs.mkdtempSync(
+          path.join(os.tmpdir(), 'snyk-myget-'),
+        );
+        projectDirs.push(projectDir);
+        fs.writeFileSync(
+          path.join(projectDir, 'build.gradle'),
+          [
+            "apply plugin: 'java'",
+            'repositories {',
+            `  ${repo(baseUrl + plainPrefix)}`,
+            ...repos().map((r) => `  ${r}`),
+            '}',
+            'dependencies {',
+            "  implementation 'com.example:leaky:1.0'",
+            "  implementation 'auth:auth:1.0'",
+            '}',
+          ].join('\n'),
+        );
+        fs.writeFileSync(path.join(projectDir, 'settings.gradle'), '');
+
+        const result = await inspect(
+          projectDir,
+          path.join(projectDir, 'build.gradle'),
+          { includeComponentMetadata: true, gradleRefreshDependencies: true },
+        );
+
+        const nodes = nodesWithLabels(result.dependencyGraph as DepGraph);
+        const leaky = nodes.find((n) => n.pkgId === 'com.example:leaky@1.0');
+        const auth = nodes.find((n) => n.pkgId === 'auth:auth@1.0');
+
+        // Hashes prove the artifact resolved, so the missing URL is the fix.
+        expect(leaky!.info!.labels!['hash:sha-256']).toBeDefined();
+        expect(leaky!.info!.labels!['distribution:url']).toBeUndefined();
+        expect(JSON.stringify(result)).not.toContain(apiKey);
+        expect(auth!.info!.labels!['distribution:url']).toBe(
+          `${baseUrl}${plainPrefix}/auth/auth/1.0/auth-1.0.jar`,
+        );
+      },
+    );
   });
 
   test('emits no component-metadata labels when the flag is off', async () => {
