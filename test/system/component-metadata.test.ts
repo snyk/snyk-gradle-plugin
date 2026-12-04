@@ -144,13 +144,18 @@ describe('includeComponentMetadata', () => {
     afterAll(async () => {
       await new Promise((resolve) => server.close(resolve));
       for (const dir of projectDirs) {
-        // On Windows, Gradle can still hold files here for a moment (EPERM).
-        fs.rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 500,
-        });
+        try {
+          fs.rmSync(dir, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 500,
+          });
+        } catch (err) {
+          // On Windows a Gradle process can still hold files here after the
+          // build (EPERM). A leftover temp dir must not fail the suite.
+          console.warn(`Could not remove ${dir}: ${err}`);
+        }
       }
     });
 
