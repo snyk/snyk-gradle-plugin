@@ -194,9 +194,11 @@ def computeHashes(File file) {
 // fragment are dropped too: they are not part of the artifact's durable
 // location (at most a request-scoped redirect artefact), so the bare path is
 // the correct, reproducible provenance value. Operating on the parsed URI keeps
-// the rule single and robust.
+// the rule single and robust. A MyGet pre-authenticated feed URL returns null;
+// other tokens embedded in a path can't be recognised.
 def canonicalUrl(URI u) {
     try {
+        if (hasAuthSegment(u.path)) return null
         // Server-based authority: host and port are parsed out, so rebuild from
         // components with an explicit null userInfo.
         if (u.host != null) {
@@ -226,6 +228,40 @@ def canonicalUrl(URI u) {
         // label. The caller records nothing when this returns null.
         return null
     }
+}
+
+// MyGet's pre-authenticated feeds carry the API key in the path:
+// /F/<feed>/auth/<key>/maven/. Only that shape matches. URI.getPath() is
+// already percent-decoded.
+def hasAuthSegment(String path) {
+    return authKeyIndex(path) >= 0
+}
+
+// The index of the key segment in a MyGet pre-authenticated path, or -1.
+def authKeyIndex(String path) {
+    if (path == null) return -1
+    String[] segments = path.split('/', -1)
+    for (int i = 2; i + 1 < segments.length; i++) {
+        if (segments[i].equalsIgnoreCase('auth') && segments[i - 2].equalsIgnoreCase('F') && !segments[i + 1].isEmpty()) {
+            return i + 1
+        }
+    }
+    return -1
+}
+
+// A MyGet read is recorded as snyk-redacted: plus the path after the key. It
+// still counts as a candidate in lookupDistributionUrl, so another repo's read
+// of the same file (a 404 probe, say) can't become the only match, but it is
+// never emitted.
+def redactedRead(String path) {
+    int key = authKeyIndex(path)
+    if (key < 0) return null
+    String[] segments = path.split('/', -1)
+    return 'snyk-redacted:/' + segments[(key + 1)..<segments.length].join('/')
+}
+
+def isRedactedRead(String url) {
+    return url.startsWith('snyk-redacted:')
 }
 
 // Register an internal build-operation listener that records the URL of every
@@ -293,7 +329,7 @@ def recordResourceRead(buildOp) {
         int slash = path.lastIndexOf('/')
         if (slash < 0 || slash == path.length() - 1) return
         def filename = path.substring(slash + 1)
-        def clean = canonicalUrl(uri)
+        def clean = redactedRead(path) ?: canonicalUrl(uri)
         if (clean == null) return
         snykUrlsByFilename
             .computeIfAbsent(filename) { _ -> java.util.Collections.synchronizedSet(new LinkedHashSet()) }
@@ -343,13 +379,14 @@ def lookupDistributionUrl(String name, String version, String fileName) {
         def module = name.contains(':') ? name.substring(name.indexOf(':') + 1) : name
         def suffix = "/${group.replace('.', '/')}/${module}/${version}/${fileName}".toString()
         def matches = candidates.findAll { candidate ->
+            if (isRedactedRead(candidate)) return candidate.endsWith(suffix)
             try {
                 return new URI(candidate).path?.endsWith(suffix)
             } catch (Exception ignored) {
                 return false
             }
         }
-        if (matches.size() == 1) return matches[0]
+        if (matches.size() == 1 && !isRedactedRead(matches[0])) return matches[0]
     } catch (Exception ignored) { /* fall through to no-label */ }
     return null
 }

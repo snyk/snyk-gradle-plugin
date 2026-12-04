@@ -153,7 +153,19 @@ class VerificationFailureProject {
       process.env.GRADLE_USER_HOME = this.originalGradleUserHome;
     }
     for (const dir of [this.projectDir, this.scanHome]) {
-      if (dir) fs.rmSync(dir, { force: true, recursive: true });
+      if (!dir) continue;
+      try {
+        fs.rmSync(dir, {
+          force: true,
+          recursive: true,
+          maxRetries: 5,
+          retryDelay: 500,
+        });
+      } catch (err) {
+        // On Windows a Gradle process can still hold files in scanHome after
+        // the build (EPERM). A leftover temp dir must not fail the suite.
+        console.warn(`Could not remove ${dir}: ${err}`);
+      }
     }
   }
 }
