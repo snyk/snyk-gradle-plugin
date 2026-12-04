@@ -144,7 +144,13 @@ describe('includeComponentMetadata', () => {
     afterAll(async () => {
       await new Promise((resolve) => server.close(resolve));
       for (const dir of projectDirs) {
-        fs.rmSync(dir, { recursive: true, force: true });
+        // On Windows, Gradle can still hold files here for a moment (EPERM).
+        fs.rmSync(dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 500,
+        });
       }
     });
 
