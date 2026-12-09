@@ -18,6 +18,16 @@ dependencies {
   implementation 'axis:axis:1.3'
   runtimeOnly 'com.android.tools.build:builder:2.3.0'
   implementation 'javax.servlet:servlet-api:2.5'
+  constraints {
+    runtimeOnly('com.google.protobuf:protobuf-java') { version { require '3.25.5' } }
+    runtimeOnly('org.apache.commons:commons-compress') { version { require '1.26.0' } }
+  }
+}
+
+configurations.all {
+  resolutionStrategy.dependencySubstitution {
+    substitute module('org.bouncycastle:bcprov-jdk15on') using module('org.bouncycastle:bcprov-jdk18on:1.86') because 'bcprov-jdk15on is relocated to bcprov-jdk18on'
+  }
 }
 
 task sourcesJar(type: Jar, dependsOn: classes) {

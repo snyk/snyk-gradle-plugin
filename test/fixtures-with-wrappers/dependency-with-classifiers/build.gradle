@@ -9,4 +9,9 @@ repositories {
 dependencies {
     implementation 'net.sf.json-lib:json-lib:2.4:jdk13'
     implementation 'net.sf.json-lib:json-lib:2.4:jdk15'
+
+    constraints {
+        implementation('commons-beanutils:commons-beanutils') { version { require '1.11.0' } }
+        implementation('commons-collections:commons-collections') { version { require '3.2.2' } }
+    }
 }

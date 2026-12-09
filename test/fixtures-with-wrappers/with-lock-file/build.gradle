@@ -12,6 +12,6 @@ dependencyLocking {
 }
 
 dependencies {
-    implementation 'org.codehaus.groovy:groovy:[3.0.0,3.0.4)'
+    implementation 'org.codehaus.groovy:groovy:[3.0.7,3.0.8)'
     runtimeOnly 'com.google.guava:guava:+'
 }

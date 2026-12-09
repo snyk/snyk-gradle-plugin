@@ -5,7 +5,7 @@ rootProject.name = 'version-catalogues'
 dependencyResolutionManagement {
     versionCatalogs {
         libs {
-            version('groovy', '3.0.5')
+            version('groovy', '3.0.7')
             version('checkstyle', '8.37')
             library('groovy-core', 'org.codehaus.groovy', 'groovy').versionRef('groovy')
             library('groovy-json', 'org.codehaus.groovy', 'groovy-json').versionRef('groovy')

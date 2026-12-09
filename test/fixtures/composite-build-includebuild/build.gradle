@@ -14,4 +14,10 @@ repositories {
 dependencies {
     // Resolved by Gradle to project ':included-lib' from the included build.
     implementation 'com.example.included:included-lib:0.0.0'
+
+    constraints {
+        implementation('org.apache.commons:commons-lang3') {
+            version { require '3.18.0' }
+        }
+    }
 }
