@@ -153,7 +153,19 @@ class VerificationFailureProject {
       process.env.GRADLE_USER_HOME = this.originalGradleUserHome;
     }
     for (const dir of [this.projectDir, this.scanHome]) {
-      if (dir) fs.rmSync(dir, { force: true, recursive: true });
+      if (!dir) continue;
+      try {
+        fs.rmSync(dir, {
+          force: true,
+          recursive: true,
+          maxRetries: 5,
+          retryDelay: 500,
+        });
+      } catch (err) {
+        // On Windows the Gradle daemon started for this GRADLE_USER_HOME keeps
+        // files in it locked after the scan, so removal can fail with EPERM.
+        if (!isWindows) throw err;
+      }
     }
   }
 }
