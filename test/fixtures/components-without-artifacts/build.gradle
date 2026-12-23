@@ -1,0 +1,60 @@
+// Components that have no artifact of their own but do put jars on the
+// classpath. None of them may take its dependencies out of the graph.
+apply plugin: 'java'
+
+allprojects {
+    group = 'demo'
+    version = '1.0'
+    repositories {
+        mavenCentral()
+    }
+}
+
+// A project without a jar.
+project(':no-jar') {
+    configurations {
+        'default' {}
+    }
+    dependencies {
+        'default' 'commons-io:commons-io:2.16.1'
+    }
+}
+
+// Two parents of the same component without an artifact: the relocated
+// mysql:mysql-connector-java, which only points to com.mysql:mysql-connector-j.
+['first', 'second'].each { name ->
+    project(":$name") {
+        apply plugin: 'java'
+        dependencies {
+            implementation 'mysql:mysql-connector-java:8.0.33'
+        }
+    }
+}
+
+dependencies {
+    implementation project(':first')
+    implementation project(':second')
+    implementation project(':no-jar')
+    // Kotlin Multiplatform root module: Gradle 6+ redirects it to okio-jvm.
+    implementation 'com.squareup.okio:okio:3.16.4'
+    // POM-only aggregator.
+    implementation 'org.apache.groovy:groovy-all:4.0.28'
+}
+
+if (findProject(':platform')) {
+    project(':platform') {
+        apply plugin: 'java-platform'
+        javaPlatform.allowDependencies()
+        dependencies {
+            // A real dependency, next to a constraint on something that is on
+            // the classpath through another path.
+            api 'org.slf4j:slf4j-api:2.0.13'
+            constraints {
+                api 'com.google.protobuf:protobuf-java:3.25.3'
+            }
+        }
+    }
+    dependencies {
+        implementation platform(project(':platform'))
+    }
+}

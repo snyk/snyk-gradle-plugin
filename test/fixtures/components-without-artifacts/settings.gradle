@@ -1,0 +1,5 @@
+rootProject.name = 'components-without-artifacts'
+include 'first', 'second', 'no-jar'
+if (org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('5.2')) {
+    include 'platform'
+}
