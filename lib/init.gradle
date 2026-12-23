@@ -383,7 +383,9 @@ def walkResolvableConfigs(Iterable resolvableConfigs, GradleGraph graph, Sha1Map
     // its declaration site.
     def coordToNodeId = [:]
     resolvableConfigs.each { conf ->
-        Set<org.gradle.api.artifacts.component.ComponentIdentifier> visited = new HashSet<>()
+        // ComponentIdentifiers, or [parentId, ComponentIdentifier] for components
+        // without an artifact. See visitComponent.
+        Set<Object> visited = new HashSet<>()
         try {
             def artifactsByComponent = collectArtifactsByComponent(conf)
             // Per-config so a module resolved in compileClasspath but failed
@@ -472,7 +474,7 @@ def collectLegacyArtifactsByComponent(conf) {
     conf.incoming.resolutionResult.allComponents.each { c ->
         def arts = grouped.get(c.id)
         def mv = c.moduleVersion
-        // An empty entry would make visitComponent skip the whole subtree.
+        // An empty entry would make visitComponent leave this component out.
         if (!arts && mv && unlisted.contains("${mv.group}:${mv.name}:${mv.version}".toString())) {
             arts = [LegacyArtifact.placeholder(c.id)]
         }
@@ -532,7 +534,7 @@ class LegacyArtifact {
 // reason: their emission also has to stay behind the preceding sibling's
 // entire subtree.
 def walkComponent(component, GradleGraph graph, String parentId,
-                  Set<org.gradle.api.artifacts.component.ComponentIdentifier> visited,
+                  Set<Object> visited,
                   Map artifactsByComponent, Sha1Map sha1Map, boolean isRoot,
                   Map<String, String> coordToNodeId, Set<String> resolvedNames) {
     Deque<Map> stack = new ArrayDeque<Map>()
@@ -554,7 +556,7 @@ def walkComponent(component, GradleGraph graph, String parentId,
 // Emit one component's nodes and edges, and return the frames the recursive
 // walker would have descended into, in the order it would have descended.
 def visitComponent(component, GradleGraph graph, String parentId,
-                   Set<org.gradle.api.artifacts.component.ComponentIdentifier> visited,
+                   Set<Object> visited,
                    Map artifactsByComponent, Sha1Map sha1Map, boolean isRoot,
                    Map<String, String> coordToNodeId, Set<String> resolvedNames) {
     def cid = component.id
@@ -573,8 +575,8 @@ def visitComponent(component, GradleGraph graph, String parentId,
     if (!isRoot) {
         def artifacts = artifactsByComponent[cid] ?: []
         if (artifacts.isEmpty()) {
-            // BOMs, platforms, project deps with no jar: skip emission AND
-            // skip walking children (see the early-return below).
+            // BOMs, platforms, modules and project deps with no jar: skip
+            // emission. Their real dependencies attach to our parent (below).
         } else {
             artifacts.each { a ->
                 def tc = extractTypeAndClassifier(a, name, version)
@@ -606,17 +608,23 @@ def visitComponent(component, GradleGraph graph, String parentId,
         }
     }
 
-    if (visited.contains(cid)) return []
-    visited.add(cid)
-
-    // Skip children of components we emitted nothing for: their dependencies
-    // are constraint edges, not classpath contributions, and would leak in as
-    // phantom children of our parent. Can't filter dep.isConstraint() — strict
-    // lock mode marks real direct deps as constraints too (lock IS a constraint).
+    // A component we emitted nothing for can still bring in jars: Kotlin
+    // Multiplatform root modules, Gradle plugin markers, POM-only and relocated
+    // modules. It has no node, so its dependencies attach to our parent. Visit it
+    // once per parent, otherwise only the first parent would get them.
     boolean currentEmittedNothing = !isRoot && nodeIdsForThisComponent.isEmpty()
-    if (currentEmittedNothing) return []
+    if (visited.contains(cid)) return []
+    if (!visited.add(currentEmittedNothing ? [parentId, cid] : cid)) return []
+
+    def deps = component.dependencies.toList()
+    if (currentEmittedNothing) {
+        // The constraints of a BOM are not classpath contributions and would leak
+        // in as phantom children of our parent. Dependency locks are constraints
+        // of the root, which is not filtered. isConstraint() is Gradle 5.1+.
+        deps = deps.findAll { !(it.hasProperty('constraint') && it.constraint) }
+    }
     // ResolutionResult.dependencies is an unordered Set; sort for determinism.
-    def sortedDeps = component.dependencies.toList().sort { a, b ->
+    def sortedDeps = deps.sort { a, b ->
         def aKey = (a instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult) ? a.selected.id.displayName : a.requested.displayName
         def bKey = (b instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult) ? b.selected.id.displayName : b.requested.displayName
         aKey <=> bKey
